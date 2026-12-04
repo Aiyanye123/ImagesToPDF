@@ -18,6 +18,7 @@ namespace ImgsToPDF
     {
         private bool isExporting;
         private bool closeAfterExport;
+        private bool exportLayoutPending;
         private EventWaitHandle exportCancellation;
         private int exportSession;
 
@@ -120,6 +121,20 @@ namespace ImgsToPDF
             SetExportSettingsEnabled(!exporting);
             progressBar.Visible = true;
             UpdateQueueControls();
+            UpdateExportLayout();
+        }
+
+        protected override void OnResize(EventArgs e) {
+            base.OnResize(e);
+            if (exportLayoutPending && WindowState == FormWindowState.Normal) {
+                UpdateExportLayout();
+            }
+        }
+
+        private void UpdateExportLayout() {
+            exportLayoutPending = WindowState == FormWindowState.Minimized;
+            if (exportLayoutPending) { return; }
+
             AdjustMainActionButtonsLayout();
             RepositionExportSettings();
         }
