@@ -96,12 +96,4 @@
     </PackageReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <PropertyGroup>
-    <PreBuildEvent>
-    </PreBuildEvent>
-  </PropertyGroup>
-  <PropertyGroup>
-    <PostBuildEvent>mkdir "$(SolutionDir)ImgsToPDF\Core" 1&gt;nul 2&gt;&amp;1
-xcopy /S /I /Q /F /E /Y /R "$(TargetDir)" "$(SolutionDir)ImgsToPDF\Core"</PostBuildEvent>
-  </PropertyGroup>
 </Project>

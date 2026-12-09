@@ -31,26 +31,17 @@
 ## 构建与运行文件
 
 - 解决方案为根目录的 `ImgsToPDF.sln`，日常使用 `Debug|x64`，分发使用 `Release|x64`。
-- 核心工程的构建后事件会覆盖源码树中的 `ImgsToPDF/Core`；UI 工程随后把它复制到运行输出目录。修改前检查 `git status`，保留已有二进制、Lua 和生成物改动。
-- 有待保留的 `Core` 改动时，禁用构建后事件。从已将 MSBuild 加入 PATH 的 Developer Shell 执行：
+- 从 `ImgsToPDF.sln` 或 `ImgsToPDF/ImgsToPDF.csproj` 构建时，项目引用会先构建 `ImgsToPDFCore`，再把它的运行文件复制到 UI 输出目录的 `Core/`。分发时使用整个 UI 输出目录。源码树内的 `ImgsToPDF/Core` 是历史副本，禁止用于打包。
+- 从已将 MSBuild 加入 PATH 的 Developer Shell 构建：
 
   ```powershell
-  git-bash -lc 'MSYS_NO_PATHCONV=1 msbuild ImgsToPDF.sln /p:Configuration=Debug /p:Platform=x64 /p:PostBuildEvent= /p:RunPostBuildEvent=Never /verbosity:minimal /nologo'
+  git-bash -lc 'MSYS_NO_PATHCONV=1 msbuild ImgsToPDF.sln /restore /p:Configuration=Debug /p:Platform=x64 /verbosity:minimal /nologo'
   ```
 
   MSBuild 不在 PATH 时，使用 Visual Studio Installer 的 `vswhere.exe` 定位 `MSBuild.exe`，替换命令中的程序路径。
 
-- 禁用事件后，要运行新 UI 和新核心，可仅更新生成的运行目录。以下 PowerShell 命令从仓库根目录执行，保留源码树中的 `ImgsToPDF/Core`：
-
-  ```powershell
-  $runtimeDirectory = Join-Path $PWD 'ImgsToPDF/bin/x64/Debug/Core'
-  New-Item -ItemType Directory -Path $runtimeDirectory -Force | Out-Null
-  Copy-Item -Path 'ImgsToPDF/Core/*' -Destination $runtimeDirectory -Recurse -Force
-  Copy-Item -Path 'ImgsToPDFCore/bin/x64/Debug/ImgsToPDFCore.*' -Destination $runtimeDirectory -Force
-  ```
-
 - UI 运行文件为 `ImgsToPDF/bin/x64/Debug/ImgsToPDF.exe`。构建 Release 时相应替换配置及输出路径。
-- `bin/`、`obj/` 是生成物；业务修改应落在源码，不把运行目录中的补丁作为交付。
+- `bin/`、`obj/` 是生成物。构建前检查 `git status`，需要保留已有生成物时，用 `OutputPath` 和 `IntermediateOutputPath` 指定新的目录。业务修改应落在源码。
 
 ## 验证与性能实验
 

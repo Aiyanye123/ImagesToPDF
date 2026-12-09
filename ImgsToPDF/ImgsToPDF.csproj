@@ -131,6 +131,15 @@
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ImgsToPDFCore\ImgsToPDFCore.csproj">
+      <Project>{F8DFA59F-F04B-4BDE-93DA-3BDE68C1AE0E}</Project>
+      <Name>ImgsToPDFCore</Name>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+      <OutputItemType>CoreBuildOutput</OutputItemType>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="pimejaSike.ico" />
     <Content Include="..\ImgsToPDFCore\libwebp_x64.dll">
       <Link>libwebp_x64.dll</Link>
@@ -153,7 +162,17 @@
     </BootstrapperPackage>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
-  <PropertyGroup>
-    <PostBuildEvent>xcopy /S /I /Q /F /E /Y /R "$(ProjectDir)Core" "$(TargetDir)Core"</PostBuildEvent>
-  </PropertyGroup>
+  <Target Name="CopyCoreRuntime" AfterTargets="CopyFilesToOutputDirectory">
+    <Error Condition="'@(CoreBuildOutput)' == '' Or !Exists('@(CoreBuildOutput)')"
+           Text="ImgsToPDFCore build output is missing." />
+    <PropertyGroup>
+      <CoreBuildDirectory>@(CoreBuildOutput->'%(RootDir)%(Directory)')</CoreBuildDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <CoreRuntimeFile Include="$(CoreBuildDirectory)**\*" Exclude="$(TargetDir)Core\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CoreRuntimeFile)"
+          DestinationFiles="@(CoreRuntimeFile->'$(TargetDir)Core\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>
