@@ -37,10 +37,20 @@ namespace ImgsToPDF
             try {
                 exportCancellation = new EventWaitHandle(false, EventResetMode.ManualReset, cancelEventName);
                 SetExporting(true);
+                string displayedSource = null;
                 var progress = new Progress<ExportProgress>(update => {
-                    if (isExporting && exportSession == session && !exportCancellation.WaitOne(0)) {
-                        ShowExportProgress(update, isChinese);
+                    if (!isExporting || exportSession != session || exportCancellation.WaitOne(0)) { return; }
+                    // Recursive exports can report progress for several PDFs at once.
+                    if (displayedSource != null && displayedSource != update.SourcePath) { return; }
+                    if (update.Finished) {
+                        displayedSource = null;
+                        return;
                     }
+                    if (displayedSource == null) {
+                        displayedSource = update.SourcePath;
+                        progressBar.Maximum = Math.Max(1, update.Total);
+                    }
+                    ShowExportProgress(update, isChinese);
                 });
                 while (queueIndex >= 0 && queueIndex < pathQueue.Count && !exportCancellation.WaitOne(0)) {
                     var request = new ExportRequest {
@@ -55,7 +65,7 @@ namespace ImgsToPDF
                         Pages = organizedPages.Count == 0 ? null : organizedPages
                             .Where(page => page.IsSelected).Select(page => page.Clone()).ToList()
                     };
-                    progressBar.Style = ProgressBarStyle.Marquee;
+                    progressBar.Value = 0;
                     MsgLabel.Text = Extra.ApplyResource(typeof(Extra), "strPDFIsGenerating");
                     List<CoreExportResult> results = await Task.Run(() => ExportPath(request, progress));
                     errors.AddRange(results.Where(result => result.ExitCode == 1)
@@ -77,9 +87,7 @@ namespace ImgsToPDF
                 SetExporting(false);
                 exportCancellation?.Dispose();
                 exportCancellation = null;
-                progressBar.Style = ProgressBarStyle.Blocks;
-                progressBar.Maximum = 100;
-                progressBar.Value = errors.Count == 0 && !cancelled ? 100 : 0;
+                progressBar.Value = errors.Count == 0 && !cancelled ? progressBar.Maximum : 0;
                 if (pathQueue.Count == 0) {
                     queueIndex = -1;
                     ClearCurrentView();
@@ -148,10 +156,7 @@ namespace ImgsToPDF
         }
 
         private void ShowExportProgress(ExportProgress update, bool isChinese) {
-            progressBar.Style = ProgressBarStyle.Blocks;
-            progressBar.Value = 0;
-            progressBar.Maximum = Math.Max(1, update.Total);
-            progressBar.Value = Math.Min(update.Processed, progressBar.Maximum);
+            progressBar.Value = update.Processed;
             string source = System.IO.Path.GetFileName(update.SourcePath.TrimEnd('\\', '/'));
             MsgLabel.Text = isChinese
                 ? $"{source} · 图片 {update.Processed}/{update.Total} · PDF {update.Written} 页"
@@ -218,6 +223,9 @@ namespace ImgsToPDF
             }
             catch (Exception ex) {
                 return new CoreExportResult { SourcePath = path, ExitCode = 1, Error = ex.Message };
+            }
+            finally {
+                progress.Report(new ExportProgress { SourcePath = path, Finished = true });
             }
         }
 
@@ -300,6 +308,7 @@ namespace ImgsToPDF
 
         private sealed class ExportProgress {
             public string SourcePath;
+            public bool Finished;
             public int Processed;
             public int Total;
             public int Written;
