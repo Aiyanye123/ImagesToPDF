@@ -49,7 +49,6 @@ namespace ImgsToPDF {
             this.englishToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.chineseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuAbout = new System.Windows.Forms.ToolStripMenuItem();
-            this.toolStripMenuTopMost = new System.Windows.Forms.ToolStripMenuItem();
             this.Recursive = new System.Windows.Forms.CheckBox();
             ((System.ComponentModel.ISupportInitialize)(this.FolderImg)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.PicInFolder)).BeginInit();
@@ -143,8 +142,7 @@ namespace ImgsToPDF {
             this.toolStripMenuFile,
             this.toolStripMenuConfigFile,
             this.languageToolStripMenuItem,
-            this.toolStripMenuAbout,
-            this.toolStripMenuTopMost});
+            this.toolStripMenuAbout});
             resources.ApplyResources(this.menuStripMain, "menuStripMain");
             this.menuStripMain.Name = "menuStripMain";
             //
@@ -220,13 +218,6 @@ namespace ImgsToPDF {
             resources.ApplyResources(this.toolStripMenuAbout, "toolStripMenuAbout");
             this.toolStripMenuAbout.Click += new System.EventHandler(this.toolStripMenuAbout_Click);
             //
-            // toolStripMenuTopMost
-            //
-            this.toolStripMenuTopMost.CheckOnClick = true;
-            this.toolStripMenuTopMost.Name = "toolStripMenuTopMost";
-            this.toolStripMenuTopMost.Text = "窗口始终置顶";
-            this.toolStripMenuTopMost.Click += new System.EventHandler(this.toolStripMenuTopMost_Click);
-            //
             // Recursive
             //
             resources.ApplyResources(this.Recursive, "Recursive");
@@ -294,7 +285,6 @@ namespace ImgsToPDF {
         private System.Windows.Forms.ToolStripMenuItem languageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem englishToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem chineseToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem toolStripMenuTopMost;
         private System.Windows.Forms.CheckBox Recursive;
     }
 }

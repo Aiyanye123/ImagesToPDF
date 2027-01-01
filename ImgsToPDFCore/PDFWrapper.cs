@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using WebPWrapper;
 
 namespace ImgsToPDFCore {
@@ -16,14 +17,13 @@ namespace ImgsToPDFCore {
     }
     internal class PDFWrapper {
         public const int OriginalQuality = -1;
-        private const int DefaultJpegQuality = 80;
+        internal const int DefaultJpegQuality = 90;
+        private static readonly Lazy<ImageCodecInfo> JpegCodec = new Lazy<ImageCodecInfo>(() =>
+            ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid));
 
         static iTextSharp.text.Image GetImageInstance(Bitmap bitmap, int jpegQuality) {
             if (jpegQuality != OriginalQuality) {
-                bool hasAlpha = HasTransparency(bitmap);
-                return hasAlpha
-                    ? iTextSharp.text.Image.GetInstance(ToPngBytes(bitmap))
-                    : iTextSharp.text.Image.GetInstance(ToJpegBytes(bitmap, jpegQuality));
+                return iTextSharp.text.Image.GetInstance(EncodeBitmap(bitmap, jpegQuality));
             }
 
             if (bitmap.RawFormat.Equals(ImageFormat.MemoryBmp)) {
@@ -31,6 +31,10 @@ namespace ImgsToPDFCore {
             }
 
             return iTextSharp.text.Image.GetInstance(bitmap, bitmap.RawFormat);
+        }
+
+        static byte[] EncodeBitmap(Bitmap bitmap, int jpegQuality) {
+            return HasTransparency(bitmap) ? ToPngBytes(bitmap) : ToJpegBytes(bitmap, jpegQuality);
         }
 
         static bool HasTransparency(Bitmap bitmap) {
@@ -43,11 +47,11 @@ namespace ImgsToPDFCore {
                 var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
                 var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, bitmap.PixelFormat);
                 try {
-                    var pixels = new byte[bitmap.Width * 4];
-                    for (int y = 0; y < bitmap.Height; y++) {
+                    var pixels = new byte[rect.Width * 4];
+                    for (int y = 0; y < rect.Height; y++) {
                         Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, 0, pixels.Length);
-                        for (int x = 0; x < bitmap.Width; x++) {
-                            if (pixels[x * 4 + 3] < 255) {
+                        for (int alpha = 3; alpha < pixels.Length; alpha += 4) {
+                            if (pixels[alpha] < 255) {
                                 return true;
                             }
                         }
@@ -78,8 +82,7 @@ namespace ImgsToPDFCore {
             using (var stream = new MemoryStream())
             using (var parameters = new EncoderParameters(1)) {
                 parameters.Param[0] = new EncoderParameter(Encoder.Quality, quality);
-                var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-                bitmap.Save(stream, codec, parameters);
+                bitmap.Save(stream, JpegCodec.Value, parameters);
                 return stream.ToArray();
             }
         }
@@ -317,22 +320,49 @@ namespace ImgsToPDFCore {
             }
         }
 
+        static byte[] EncodePage(PageEdit page, int jpegQuality) {
+            using (Bitmap bitmap = LoadEditedBitmap(page)) {
+                return bitmap == null ? null : EncodeBitmap(bitmap, jpegQuality);
+            }
+        }
+
         static void WriteSinglePages(iTextSharp.text.Document document, IReadOnlyList<PageEdit> pages, int jpegQuality, float? uniformWidth) {
-            foreach (PageEdit page in pages) {
-                ExportRuntime.ThrowIfCancellationRequested();
-                try {
-                    if (TryLoadOriginalJpeg(page, jpegQuality, false, out iTextSharp.text.Image originalJpeg)) {
-                        AddPage(document, originalJpeg, originalJpeg.Width, originalJpeg.Height, uniformWidth);
+            // Keep iText and Lua on the writer thread. Workers own their bitmaps until encoded.
+            int capacity = Math.Min(3, Environment.ProcessorCount);
+            var pending = new Queue<Task<byte[]>>();
+            int next = 0;
+            try {
+                foreach (PageEdit page in pages) {
+                    ExportRuntime.ThrowIfCancellationRequested();
+                    try {
+                        if (jpegQuality != OriginalQuality) {
+                            while (pending.Count < capacity && next < pages.Count) {
+                                PageEdit input = pages[next++];
+                                pending.Enqueue(Task.Run(() => EncodePage(input, jpegQuality)));
+                            }
+                            byte[] bytes = pending.Dequeue().GetAwaiter().GetResult();
+                            ExportRuntime.ThrowIfCancellationRequested();
+                            if (bytes == null) { continue; }
+                            var image = iTextSharp.text.Image.GetInstance(bytes);
+                            AddPage(document, image, image.Width, image.Height, uniformWidth);
+                        }
+                        else if (TryLoadOriginalJpeg(page, jpegQuality, false, out iTextSharp.text.Image originalJpeg)) {
+                            AddPage(document, originalJpeg, originalJpeg.Width, originalJpeg.Height, uniformWidth);
+                        }
+                        else {
+                            Bitmap bitmap = LoadEditedBitmap(page);
+                            if (bitmap == null) { continue; }
+                            AddPage(document, bitmap, jpegQuality, uniformWidth);
+                        }
                     }
-                    else {
-                        Bitmap bitmap = LoadEditedBitmap(page);
-                        if (bitmap == null) { continue; }
-                        AddPage(document, bitmap, jpegQuality, uniformWidth);
+                    finally {
+                        ExportRuntime.InputProcessed();
                     }
                 }
-                finally {
-                    ExportRuntime.InputProcessed();
-                }
+            }
+            finally {
+                // Release source files before Lua cleans up an extracted directory.
+                if (pending.Count > 0) { Task.WaitAll(pending.ToArray()); }
             }
         }
 

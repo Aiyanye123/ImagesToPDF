@@ -197,7 +197,7 @@ local tempExtraPath
 -- 定义开始前要进行的动作
 function Config:PreProcess(...)
     local path, layout, quality, fileList, pageManifest = table.unpack({ ... })
-    quality = quality or 80
+    quality = quality or 90
     local compressSuffix = { ".zip", ".rar", ".7z" }
     if pageManifest and fileExist(pageManifest) then
         if not path or not dirExist(path) then

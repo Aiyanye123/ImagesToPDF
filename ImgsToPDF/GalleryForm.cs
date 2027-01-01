@@ -26,9 +26,8 @@ namespace ImgsToPDF
         private readonly Button redoButton = new Button();
         private readonly ModernPanel extensionCard = new ModernPanel();
         private readonly ModernPanel selectionCard = new ModernPanel();
-        private readonly ModernPanel viewCard = new ModernPanel();
+        private readonly Panel zoomTools = new Panel();
         private readonly ModernPanel outputCard = new ModernPanel();
-        private readonly SelectionRing selectionRing = new SelectionRing();
         private readonly ZoomSlider zoomTrackBar = new ZoomSlider();
         private readonly Label zoomValueLabel = new Label();
         private readonly Button zoomOutButton = new Button();
@@ -86,26 +85,44 @@ namespace ImgsToPDF
             base.OnFormClosed(e);
         }
 
-        private void GalleryForm_Load(object sender, EventArgs e) {
-            if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath)) {
-                MessageBox.Show(this, "Directory is invalid.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        private async void GalleryForm_Load(object sender, EventArgs e) {
+            selectionSummaryFormat = selectionStatusLabel.Text;
+            confirmPromptFormat = confirmButton.Tag?.ToString() ?? confirmPromptFormat;
+            SetLoadingState(true);
+            List<GalleryItem> loaded;
+            try {
+                loaded = await Task.Run(LoadImageList);
+            }
+            catch (Exception ex) {
+                if (IsDisposed || !IsHandleCreated) { return; }
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.Cancel;
                 Close();
                 return;
             }
-
-            selectionSummaryFormat = selectionStatusLabel.Text;
-            confirmPromptFormat = confirmButton.Tag?.ToString() ?? confirmPromptFormat;
-            LoadImageList();
-            InitializeExtensionList();
+            if (IsDisposed || !IsHandleCreated) { return; }
+            items.AddRange(loaded);
+            pathStatusLabel.Text = directoryPath;
+            galleryView.SetItems(items);
+            galleryView.SetLayout(selectedLayout);
+            isBulkExtensionChanging = true;
+            try { InitializeExtensionList(); }
+            finally { isBulkExtensionChanging = false; }
             ApplyFilter();
             currentSnapshot = CaptureSnapshot();
             UpdateHistoryButtons();
+            SetLoadingState(false);
         }
 
         private void InitializeModernLayout() {
             SuspendLayout();
 
+            Size work = Screen.FromControl(this).WorkingArea.Size;
+            MinimumSize = SizeFromClientSize(new Size(880, 540));
+            ClientSize = new Size(Math.Min(1580, work.Width - 60), Math.Min(1040, work.Height - 90));
+            var uiFont = new Font("Microsoft YaHei UI", 21, GraphicsUnit.Pixel);
+            pageMenu.Font = uiFont;
+            filterPanel.Font = galleryHeaderPanel.Font = bottomPanel.Font = uiFont;
             BackColor = SurfaceColor;
             DoubleBuffered = true;
 
@@ -113,28 +130,28 @@ namespace ImgsToPDF
             thumbFlowPanel.Dispose();
 
             filterPanel.Dock = DockStyle.Left;
-            filterPanel.Width = 292;
+            filterPanel.Width = 416;
             filterPanel.Padding = new Padding(16);
             filterPanel.BackColor = SurfaceColor;
 
             bottomPanel.Dock = DockStyle.Bottom;
-            bottomPanel.Height = 58;
+            bottomPanel.Height = 78;
             bottomPanel.Padding = new Padding(0, 10, 14, 10);
-            bottomPanel.BackColor = SurfaceColor;
+            bottomPanel.BackColor = Color.White;
             bottomPanel.Controls.Add(pathStatusLabel);
             bottomPanel.Controls.Add(totalStatusLabel);
 
             galleryView.Dock = DockStyle.None;
             galleryView.BackColor = SurfaceColor;
             galleryView.SelectionChanged += (s, e) => {
-                RecordEdit();
+                if (RecordEdit()) { galleryView.RebuildPreview(); }
                 UpdateSelectionStatus();
             };
             galleryView.OpenRequested += (s, path) => OpenInViewer(path);
             galleryView.ZoomChanged += (s, e) => UpdateZoomControls();
             galleryView.ContextRequested += GalleryView_ContextRequested;
             galleryView.ReorderRequested += GalleryView_ReorderRequested;
-            galleryHeaderPanel.BackColor = SurfaceColor;
+            galleryHeaderPanel.BackColor = Color.White;
             Controls.Add(galleryHeaderPanel);
             Controls.Add(galleryView);
             bottomPanel.BringToFront();
@@ -168,111 +185,89 @@ namespace ImgsToPDF
         private void LayoutSidebar() {
             filterPanel.Controls.Clear();
             filterPanel.AutoScroll = true;
-            ConfigureCard(extensionCard, 16, 16, 260, 198);
-            ConfigureCard(selectionCard, 16, 228, 260, 344);
-            ConfigureCard(viewCard, 16, 586, 260, 190);
-            ConfigureCard(outputCard, 16, 790, 260, 278);
+            ConfigureCard(outputCard, 17, 17, 364, 375);
+            ConfigureCard(selectionCard, 17, 409, 364, 213);
+            ConfigureCard(extensionCard, 17, 638, 364, 249);
 
             extensionLabel.AutoSize = false;
             extensionLabel.TextAlign = ContentAlignment.MiddleLeft;
             extensionLabel.ForeColor = Color.FromArgb(35, 42, 52);
-            extensionLabel.Font = new Font(Font, FontStyle.Bold);
-            extensionLabel.SetBounds(18, 14, 224, 24);
+            extensionLabel.Font = new Font(filterPanel.Font, FontStyle.Bold);
+            extensionLabel.SetBounds(25, 20, 314, 34);
 
             extensionCheckedList.DrawMode = DrawMode.OwnerDrawFixed;
-            extensionCheckedList.ItemHeight = 26;
+            extensionCheckedList.ItemHeight = 36;
             extensionCheckedList.BackColor = PanelColor;
             extensionCheckedList.BorderStyle = BorderStyle.None;
             extensionCheckedList.CheckOnClick = true;
             extensionCheckedList.DrawItem -= extensionCheckedList_DrawItem;
             extensionCheckedList.DrawItem += extensionCheckedList_DrawItem;
-            extensionCheckedList.SetBounds(18, 48, 224, 104);
-
-            extensionsSelectAllButton.SetBounds(18, 160, 105, 28);
-            extensionsClearButton.SetBounds(137, 160, 105, 28);
+            extensionCheckedList.SetBounds(25, 62, 314, 112);
+            extensionsSelectAllButton.SetBounds(25, 185, 151, 45);
+            extensionsClearButton.SetBounds(188, 185, 151, 45);
 
             selectionStatusLabel.AutoSize = false;
-            selectionStatusLabel.SetBounds(18, 14, 224, 26);
-            selectionStatusLabel.Font = new Font(Font, FontStyle.Bold);
-            selectionRing.SetBounds(54, 52, 150, 150);
-            selectAllButton.SetBounds(18, 214, 224, 30);
-            selectNoneButton.SetBounds(18, 248, 224, 30);
-
-            resetAllButton.Text = IsChinese ? "一键全部重置" : "Reset All";
-            resetAllButton.SetBounds(18, 282, 224, 30);
+            selectionStatusLabel.SetBounds(25, 17, 314, 36);
+            selectionStatusLabel.Font = new Font(filterPanel.Font, FontStyle.Bold);
+            selectAllButton.SetBounds(20, 62, 160, 45);
+            selectNoneButton.SetBounds(185, 62, 160, 45);
+            resetAllButton.Text = IsChinese ? "重置全部编辑" : "Reset all edits";
+            resetAllButton.SetBounds(20, 118, 325, 45);
             resetAllButton.Click -= resetAllButton_Click;
             resetAllButton.Click += resetAllButton_Click;
 
             noSelectionLabel.AutoSize = false;
-            noSelectionLabel.SetBounds(18, 316, 224, 18);
+            noSelectionLabel.SetBounds(20, 168, 325, 34);
             noSelectionLabel.ForeColor = WarningColor;
             noSelectionLabel.Visible = false;
 
-            loadingLabel.AutoSize = false;
-            loadingLabel.SetBounds(18, 166, 224, 18);
-            loadingLabel.ForeColor = AccentColor;
-            loadingLabel.Visible = false;
-
-            zoomOutButton.Text = "-";
+            zoomOutButton.Text = "−";
             zoomInButton.Text = "+";
             zoomValueLabel.TextAlign = ContentAlignment.MiddleCenter;
             zoomTrackBar.Minimum = 65;
             zoomTrackBar.Maximum = 180;
-            zoomTrackBar.SetBounds(54, 58, 132, 38);
-            zoomOutButton.SetBounds(18, 60, 30, 28);
-            zoomInButton.SetBounds(192, 60, 30, 28);
-            zoomValueLabel.SetBounds(224, 60, 36, 28);
-            resetZoomButton.SetBounds(18, 134, 224, 32);
-
-            var zoomTitle = new Label {
-                Text = IsChinese ? "视图与缩放" : "View and Zoom",
-                Font = new Font(Font, FontStyle.Bold),
-                Location = new Point(18, 16),
-                Size = new Size(224, 24)
-            };
+            zoomOutButton.SetBounds(0, 0, 45, 48);
+            zoomTrackBar.SetBounds(50, 0, 106, 48);
+            zoomInButton.SetBounds(162, 0, 45, 48);
+            zoomValueLabel.SetBounds(210, 0, 81, 48);
+            resetZoomButton.SetBounds(294, 0, 137, 48);
+            zoomTools.Controls.AddRange(new Control[] {
+                zoomOutButton, zoomTrackBar, zoomInButton, zoomValueLabel, resetZoomButton
+            });
 
             extensionCard.Controls.Add(extensionLabel);
             extensionCard.Controls.Add(extensionCheckedList);
             extensionCard.Controls.Add(extensionsSelectAllButton);
             extensionCard.Controls.Add(extensionsClearButton);
             selectionCard.Controls.Add(selectionStatusLabel);
-            selectionCard.Controls.Add(selectionRing);
             selectionCard.Controls.Add(selectAllButton);
             selectionCard.Controls.Add(selectNoneButton);
             selectionCard.Controls.Add(resetAllButton);
             selectionCard.Controls.Add(noSelectionLabel);
-            viewCard.Controls.Add(zoomTitle);
-            viewCard.Controls.Add(zoomOutButton);
-            viewCard.Controls.Add(zoomTrackBar);
-            viewCard.Controls.Add(zoomInButton);
-            viewCard.Controls.Add(zoomValueLabel);
-            viewCard.Controls.Add(resetZoomButton);
-            viewCard.Controls.Add(loadingLabel);
-
             var outputTitle = new Label {
-                Text = IsChinese ? "输出预览" : "Output Preview",
-                Font = new Font(Font, FontStyle.Bold),
-                Location = new Point(18, 14),
-                Size = new Size(224, 24)
+                Text = IsChinese ? "视图与版式" : "View and layout",
+                Font = new Font(filterPanel.Font, FontStyle.Bold),
+                Location = new Point(25, 20),
+                Size = new Size(314, 34)
             };
             pageViewButton.Text = IsChinese ? "页面视图" : "Pages";
             pdfPreviewButton.Text = IsChinese ? "PDF 预览" : "PDF Preview";
-            pageViewButton.SetBounds(18, 48, 105, 30);
-            pdfPreviewButton.SetBounds(137, 48, 105, 30);
+            pageViewButton.SetBounds(20, 67, 160, 48);
+            pdfPreviewButton.SetBounds(179, 67, 165, 48);
             pageViewButton.Click -= pageViewButton_Click;
             pageViewButton.Click += pageViewButton_Click;
             pdfPreviewButton.Click -= pdfPreviewButton_Click;
             pdfPreviewButton.Click += pdfPreviewButton_Click;
             var previewFlowTitle = new Label {
                 Text = IsChinese ? "预览滚动" : "Preview Flow",
-                Location = new Point(18, 92),
-                Size = new Size(224, 22)
+                Location = new Point(25, 129),
+                Size = new Size(314, 31)
             };
             verticalPreviewRadio.Text = IsChinese ? "纵向" : "Vertical";
             horizontalPreviewRadio.Text = IsChinese ? "横向" : "Horizontal";
-            previewFlowPanel.SetBounds(18, 114, 224, 28);
-            verticalPreviewRadio.SetBounds(0, 0, 100, 24);
-            horizontalPreviewRadio.SetBounds(112, 0, 112, 24);
+            previewFlowPanel.SetBounds(25, 160, 314, 39);
+            verticalPreviewRadio.SetBounds(0, 0, 140, 34);
+            horizontalPreviewRadio.SetBounds(157, 0, 157, 34);
             verticalPreviewRadio.Checked = true;
             verticalPreviewRadio.CheckedChanged += previewFlowRadio_CheckedChanged;
             horizontalPreviewRadio.CheckedChanged += previewFlowRadio_CheckedChanged;
@@ -280,13 +275,13 @@ namespace ImgsToPDF
             previewFlowPanel.Controls.Add(horizontalPreviewRadio);
             var directionTitle = new Label {
                 Text = IsChinese ? "阅读方向" : "Reading Direction",
-                Location = new Point(18, 150),
-                Size = new Size(224, 22)
+                Location = new Point(25, 210),
+                Size = new Size(314, 31)
             };
-            readingDirectionPanel.SetBounds(18, 172, 224, 78);
-            ConfigureLayoutRadio(singleLayoutRadio, IsChinese ? "单页" : "Single", 0, 0, 206, 24, 0);
-            ConfigureLayoutRadio(leftToRightRadio, IsChinese ? "左 → 右" : "Left → Right", 0, 26, 206, 24, 1);
-            ConfigureLayoutRadio(rightToLeftRadio, IsChinese ? "右 → 左" : "Right → Left", 0, 52, 206, 24, 2);
+            readingDirectionPanel.SetBounds(25, 241, 314, 109);
+            ConfigureLayoutRadio(singleLayoutRadio, IsChinese ? "单页" : "Single", 0, 0, 288, 34, 0);
+            ConfigureLayoutRadio(leftToRightRadio, IsChinese ? "左 → 右" : "Left → Right", 0, 36, 288, 34, 1);
+            ConfigureLayoutRadio(rightToLeftRadio, IsChinese ? "右 → 左" : "Right → Left", 0, 73, 288, 34, 2);
             if (selectedLayout == 0) { singleLayoutRadio.Checked = true; }
             else if (selectedLayout == 1) { leftToRightRadio.Checked = true; }
             else { rightToLeftRadio.Checked = true; }
@@ -302,28 +297,27 @@ namespace ImgsToPDF
             outputCard.Controls.Add(readingDirectionPanel);
             filterPanel.Controls.Add(extensionCard);
             filterPanel.Controls.Add(selectionCard);
-            filterPanel.Controls.Add(viewCard);
             filterPanel.Controls.Add(outputCard);
             UpdateZoomControls();
 
-            cancelButton.Size = new Size(90, 34);
-            confirmButton.Size = new Size(110, 34);
-            cancelButton.Location = new Point(bottomPanel.Width - cancelButton.Width - 14, 12);
-            confirmButton.Location = new Point(cancelButton.Left - confirmButton.Width - 10, 12);
-            cancelButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            confirmButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-
+            cancelButton.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            confirmButton.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             pathStatusLabel.AutoSize = false;
+            pathStatusLabel.AutoEllipsis = true;
             pathStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
             pathStatusLabel.ForeColor = Color.FromArgb(74, 84, 102);
-            pathStatusLabel.SetBounds(18, 12, 420, 34);
-            pathStatusLabel.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            totalStatusLabel.TextAlign = ContentAlignment.MiddleRight;
+            bottomPanel.Resize += (s, e) => LayoutFooter();
+            LayoutFooter();
+        }
 
-            totalStatusLabel.AutoSize = false;
-            totalStatusLabel.TextAlign = ContentAlignment.MiddleCenter;
-            totalStatusLabel.ForeColor = Color.FromArgb(74, 84, 102);
-            totalStatusLabel.SetBounds(440, 12, 180, 34);
-            totalStatusLabel.Anchor = AnchorStyles.Top;
+        private void LayoutFooter() {
+            int right = bottomPanel.ClientSize.Width - 16;
+            cancelButton.SetBounds(right - 116, 15, 116, 48);
+            confirmButton.SetBounds(right - 270, 15, 140, 48);
+            int countWidth = Math.Max(0, Math.Min(220, confirmButton.Left - 16));
+            totalStatusLabel.SetBounds(confirmButton.Left - countWidth - 16, 15, countWidth, 48);
+            pathStatusLabel.SetBounds(24, 15, Math.Max(0, totalStatusLabel.Left - 36), 48);
         }
 
         private static void ConfigureCard(ModernPanel panel, int x, int y, int width, int height) {
@@ -369,6 +363,7 @@ namespace ImgsToPDF
         private void SetPreviewButtonStyles(bool pdfPreview) {
             StyleButton(pageViewButton, !pdfPreview);
             StyleButton(pdfPreviewButton, pdfPreview);
+            UpdateSelectionStatus();
         }
 
         private void resetAllButton_Click(object sender, EventArgs e) {
@@ -598,6 +593,7 @@ namespace ImgsToPDF
 
         private static void InvalidateThumbnail(GalleryItem item) {
             item.ThumbnailVersion++;
+            item.ThumbnailFailed = false;
             item.Thumbnail?.Dispose();
             item.Thumbnail = null;
             item.Size = Size.Empty;
@@ -606,7 +602,9 @@ namespace ImgsToPDF
 
         private void LayoutHeader() {
             galleryHeaderPanel.Controls.Clear();
-            headerSelectionLabel.Font = new Font(Font.FontFamily, 11f, FontStyle.Bold);
+            headerSelectionLabel.AutoEllipsis = true;
+            headerSelectionLabel.TextAlign = ContentAlignment.MiddleLeft;
+            headerSelectionLabel.Font = galleryHeaderPanel.Font;
             headerSelectionLabel.ForeColor = Color.FromArgb(35, 42, 52);
             headerSelectionLabel.SetBounds(24, 18, 260, 28);
             undoButton.Text = IsChinese ? "撤销" : "Undo";
@@ -616,6 +614,9 @@ namespace ImgsToPDF
             redoButton.SetBounds(0, 14, 90, 34);
             redoButton.Click += (s, e) => RestoreHistory(redoHistory, undoHistory);
             galleryHeaderPanel.Controls.Add(headerSelectionLabel);
+            galleryHeaderPanel.Controls.Add(zoomTools);
+            galleryHeaderPanel.Controls.Add(loadingLabel);
+            loadingLabel.Location = new Point(16, 18);
             galleryHeaderPanel.Controls.Add(undoButton);
             galleryHeaderPanel.Controls.Add(redoButton);
             UpdateHistoryButtons();
@@ -631,11 +632,14 @@ namespace ImgsToPDF
             int left = filterPanel.Width;
             int width = Math.Max(0, ClientSize.Width - left);
             int height = Math.Max(0, ClientSize.Height - bottomPanel.Height);
-            galleryHeaderPanel.SetBounds(left, 0, width, 64);
-            undoButton.Left = Math.Max(24, width - 204);
-            redoButton.Left = Math.Max(124, width - 104);
-            headerSelectionLabel.Width = Math.Max(0, undoButton.Left - headerSelectionLabel.Left - 12);
-            galleryView.SetBounds(left, 64, width, Math.Max(0, height - 64));
+            bool narrow = width < (IsChinese ? 1100 : 1300);
+            int barHeight = narrow ? 132 : 82;
+            galleryHeaderPanel.SetBounds(left, 0, width, barHeight);
+            undoButton.SetBounds(width - 232, 16, 100, 48);
+            redoButton.SetBounds(width - 120, 16, 100, 48);
+            zoomTools.SetBounds(narrow ? 16 : width - 690, narrow ? 74 : 16, 432, 48);
+            headerSelectionLabel.SetBounds(20, 16, Math.Max(0, (narrow ? undoButton.Left : zoomTools.Left) - 32), 48);
+            galleryView.SetBounds(left, barHeight, width, Math.Max(0, height - barHeight));
         }
 
         private static void StyleButton(Button button, bool primary = false) {
@@ -680,8 +684,11 @@ namespace ImgsToPDF
             if (isChecked) {
                 TextRenderer.DrawText(e.Graphics, "✓", Font, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
-            TextRenderer.DrawText(e.Graphics, option.Extension, Font, new Rectangle(e.Bounds.Left + 26, e.Bounds.Top + 4, 110, 20), Color.FromArgb(35, 42, 52), TextFormatFlags.Left);
-            TextRenderer.DrawText(e.Graphics, option.Count.ToString(), Font, new Rectangle(e.Bounds.Right - 54, e.Bounds.Top + 4, 44, 20), Color.FromArgb(74, 84, 102), TextFormatFlags.Right);
+            var textBounds = new Rectangle(e.Bounds.Left + 32, e.Bounds.Top, e.Bounds.Width - 40, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, option.Extension, extensionCheckedList.Font, textBounds,
+                Color.FromArgb(35, 42, 52), TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(e.Graphics, option.Count.ToString(), extensionCheckedList.Font, textBounds,
+                Color.FromArgb(74, 84, 102), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
 
         private void InitializeExtensionList() {
@@ -699,8 +706,8 @@ namespace ImgsToPDF
             }
         }
 
-        private void LoadImageList() {
-            items.Clear();
+        private List<GalleryItem> LoadImageList() {
+            var loaded = new List<GalleryItem>();
             List<string> naturalPaths = Directory.EnumerateFiles(directoryPath)
                 .Where(ImageFileExtensions.IsSupported)
                 .OrderBy(file => file, NaturalPathComparer.Instance)
@@ -711,15 +718,13 @@ namespace ImgsToPDF
             foreach (PageEdit page in initialPages.Where(page => naturalIndexes.ContainsKey(page.Path))) {
                 GalleryItem item = CreateGalleryItem(page);
                 item.OriginalIndex = naturalIndexes[page.Path];
-                items.Add(item);
+                loaded.Add(item);
                 existingPaths.Add(page.Path);
             }
             foreach (string path in naturalPaths.Where(path => !existingPaths.Contains(path))) {
-                items.Add(CreateGalleryItem(new PageEdit { Path = path, OriginalIndex = naturalIndexes[path] }));
+                loaded.Add(CreateGalleryItem(new PageEdit { Path = path, OriginalIndex = naturalIndexes[path] }));
             }
-            pathStatusLabel.Text = directoryPath;
-            galleryView.SetItems(items);
-            galleryView.SetLayout(selectedLayout);
+            return loaded;
         }
 
         private static GalleryItem CreateGalleryItem(PageEdit page) {
@@ -753,12 +758,9 @@ namespace ImgsToPDF
 
         private void SetLoadingState(bool isLoading) {
             loadingLabel.Visible = isLoading;
-            selectAllButton.Enabled = !isLoading;
-            selectNoneButton.Enabled = !isLoading;
-            extensionsSelectAllButton.Enabled = !isLoading;
-            extensionsClearButton.Enabled = !isLoading;
+            headerSelectionLabel.Visible = !isLoading;
+            filterPanel.Enabled = !isLoading;
             confirmButton.Enabled = !isLoading;
-            resetZoomButton.Enabled = !isLoading;
         }
 
         private void selectAllButton_Click(object sender, EventArgs e) {
@@ -812,13 +814,16 @@ namespace ImgsToPDF
             int totalCount = items.Count;
             int selectedCount = items.Count(i => i.IsSelected);
             totalStatusLabel.Text = IsChinese ? $"{galleryView.VisibleCount} / {totalCount} 页" : $"{galleryView.VisibleCount} / {totalCount} pages";
-            headerSelectionLabel.Text = IsChinese ? $"已选  {selectedCount}  /  总  {totalCount}" : $"Selected  {selectedCount}  /  Total  {totalCount}";
-            selectionRing.SelectedCount = selectedCount;
-            selectionRing.TotalCount = totalCount;
-            selectionStatusLabel.Text = string.Format(selectionSummaryFormat, selectedCount, totalCount);
+            headerSelectionLabel.Text = IsChinese
+                ? "拖动排序    ·    Shift 连选    ·    右键编辑"
+                : "Drag to reorder    ·    Shift-click for range    ·    Right-click to edit";
+            if (galleryView.IsPdfPreview) {
+                headerSelectionLabel.Text = IsChinese ? "PDF 预览" : "PDF preview";
+            }
+            string summary = string.Format(selectionSummaryFormat, selectedCount, totalCount);
+            selectionStatusLabel.Text = summary;
             selectionStatusLabel.ForeColor = selectedCount == 0 && totalCount > 0 ? WarningColor : Color.FromArgb(35, 42, 52);
             noSelectionLabel.Visible = selectedCount == 0 && totalCount > 0;
-            galleryView.RebuildPreview();
         }
 
         private void confirmButton_Click(object sender, EventArgs e) {
@@ -855,10 +860,10 @@ namespace ImgsToPDF
 
         private sealed class VirtualGalleryView : ScrollableControl
         {
-            private const int BaseCardWidth = 150;
-            private const int BaseCardHeight = 230;
-            private const int BaseThumbSize = 122;
-            private const int Gap = 18;
+            private const int BaseCardWidth = 216;
+            private const int BaseCardHeight = 326;
+            private const int BaseThumbSize = 264;
+            private const int Gap = 14;
             private const int PaddingSize = 24;
             private const int PreviewMargin = 12;
             private const int PreviewGap = 12;
@@ -869,16 +874,18 @@ namespace ImgsToPDF
             private readonly List<PreviewPage> previewPages = new List<PreviewPage>();
             private readonly VScrollBar previewVScroll = new VScrollBar();
             private readonly HScrollBar previewHScroll = new HScrollBar();
-            private readonly Font nameFont = new Font("Segoe UI", 9f);
+            private readonly Font nameFont = new Font("Microsoft YaHei UI", 20, GraphicsUnit.Pixel);
             private float scale = 1f;
             private bool pdfPreview;
             private bool previewHorizontal;
             private int layout;
             private int currentPreviewPage;
             private GalleryItem dragItem;
+            private GalleryItem selectionAnchor;
             private Point dragStart;
             private bool suppressClick;
             private long thumbnailAccess;
+            private int cachedThumbnails;
 
             public event EventHandler SelectionChanged;
             public event EventHandler<string> OpenRequested;
@@ -887,6 +894,7 @@ namespace ImgsToPDF
             public event EventHandler<GalleryReorderEventArgs> ReorderRequested;
 
             public int VisibleCount => visibleItems.Count;
+            public bool IsPdfPreview => pdfPreview;
             public int ZoomPercent => (int)Math.Round(scale * 100);
 
             public VirtualGalleryView() {
@@ -913,6 +921,7 @@ namespace ImgsToPDF
             public void SetItems(IEnumerable<GalleryItem> source) {
                 items.Clear();
                 items.AddRange(source);
+                cachedThumbnails = items.Count(item => item.Thumbnail != null);
                 visibleItems.Clear();
                 visibleItems.AddRange(items);
                 RebuildPreview();
@@ -924,12 +933,12 @@ namespace ImgsToPDF
                 visibleItems.Clear();
                 visibleItems.AddRange(items.Where(i => extensions.Count > 0 && extensions.Contains(i.Extension)));
                 if (resetScroll) { AutoScrollPosition = Point.Empty; }
-                RebuildPreview();
                 UpdateScrollSize();
                 Invalidate();
             }
 
             public void SetPdfPreview(bool value) {
+                if (pdfPreview == value) { return; }
                 pdfPreview = value;
                 AutoScroll = !value;
                 RebuildPreview();
@@ -946,6 +955,7 @@ namespace ImgsToPDF
             }
 
             public void SetLayout(int value) {
+                if (layout == value) { return; }
                 layout = Math.Max(0, Math.Min(2, value));
                 RebuildPreview();
                 UpdateScrollSize();
@@ -964,6 +974,7 @@ namespace ImgsToPDF
             public void RebuildPreview() {
                 foreach (PreviewPage page in previewPages) { page.Preview?.Dispose(); }
                 previewPages.Clear();
+                if (!pdfPreview) { return; }
                 GalleryItem pending = null;
                 foreach (GalleryItem item in items.Where(value => value.IsSelected)) {
                     bool landscape = !item.Size.IsEmpty && item.Size.Width > item.Size.Height;
@@ -982,7 +993,7 @@ namespace ImgsToPDF
                 if (pending != null) { previewPages.Add(new PreviewPage(pending)); }
                 currentPreviewPage = Math.Max(0, Math.Min(currentPreviewPage, previewPages.Count - 1));
                 UpdatePreviewScrollbars();
-                if (pdfPreview) { Invalidate(); }
+                Invalidate();
             }
 
             public void SetSelectionForVisible(bool isSelected) {
@@ -1050,7 +1061,17 @@ namespace ImgsToPDF
                 }
                 var hit = HitTest(e.Location);
                 if (hit == null) { return; }
-                hit.IsSelected = !hit.IsSelected;
+                int anchor = visibleItems.IndexOf(selectionAnchor);
+                if ((ModifierKeys & Keys.Shift) != 0 && anchor >= 0) {
+                    int end = visibleItems.IndexOf(hit);
+                    for (int i = Math.Min(anchor, end); i <= Math.Max(anchor, end); i++) {
+                        visibleItems[i].IsSelected = selectionAnchor.IsSelected;
+                    }
+                }
+                else {
+                    hit.IsSelected = !hit.IsSelected;
+                    selectionAnchor = hit;
+                }
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
                 Invalidate();
             }
@@ -1113,51 +1134,62 @@ namespace ImgsToPDF
                     DrawPdfReader(e.Graphics);
                     return;
                 }
-                e.Graphics.Clear(BackColor);
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-
-                var visibleBounds = new Rectangle(-AutoScrollPosition.X, -AutoScrollPosition.Y, ClientSize.Width, ClientSize.Height);
-                var range = GetVisibleRange(visibleBounds);
+                Point offset = AutoScrollPosition;
+                var bounds = new Rectangle(-offset.X, -offset.Y, ClientSize.Width, ClientSize.Height);
+                var range = GetVisibleRange(bounds);
                 for (int i = range.Start; i <= range.End; i++) {
-                    var rect = GetItemRect(i);
-                    rect.Offset(AutoScrollPosition);
-                    DrawItem(e.Graphics, visibleItems[i], rect);
-                    _ = EnsureThumbnailAsync(visibleItems[i]);
+                    Rectangle rect = GetItemRect(i);
+                    rect.Offset(offset);
+                    GalleryItem item = visibleItems[i];
+                    if (rect.IntersectsWith(e.ClipRectangle)) {
+                        DrawItem(e.Graphics, item, rect);
+                    }
+                    if (item.Thumbnail == null && !item.IsLoading && !item.ThumbnailFailed) {
+                        _ = EnsureThumbnailAsync(item);
+                    }
                 }
-                TrimThumbnailCache();
             }
 
             private GalleryItem HitTest(Point point) {
                 if (pdfPreview) { return null; }
-                var logical = new Point(point.X - AutoScrollPosition.X, point.Y - AutoScrollPosition.Y);
-                for (int i = 0; i < visibleItems.Count; i++) {
-                    if (GetItemRect(i).Contains(logical)) {
-                        return visibleItems[i];
-                    }
+                int x = point.X - AutoScrollPosition.X - PaddingSize;
+                int y = point.Y - AutoScrollPosition.Y - PaddingSize;
+                if (x < 0 || y < 0) { return null; }
+                int width = (int)(BaseCardWidth * scale);
+                int height = (int)(BaseCardHeight * scale);
+                int columns = GetColumnCount(width);
+                int column = x / (width + Gap);
+                int index = y / (height + Gap) * columns + column;
+                if (column >= columns || index >= visibleItems.Count || x % (width + Gap) >= width || y % (height + Gap) >= height) {
+                    return null;
                 }
-                return null;
+                return visibleItems[index];
             }
 
             private void DrawItem(Graphics graphics, GalleryItem item, Rectangle rect) {
-                using (var back = new SolidBrush(item.IsSelected ? Color.FromArgb(230, 238, 255) : Color.White))
-                using (var border = new Pen(item.IsSelected ? AccentColor : BorderColor)) {
+                using (var back = new SolidBrush(item.IsSelected ? Color.White : Color.FromArgb(224, 229, 237)))
+                using (var border = new Pen(BorderColor)) {
                     graphics.FillRectangle(back, rect);
                     graphics.DrawRectangle(border, rect);
                 }
-                if (IsEdited(item)) {
-                    using (var editedBorder = new Pen(Color.DarkOrange, 3)) { graphics.DrawRectangle(editedBorder, rect); }
-                }
 
-                string sizeText = item.Size.IsEmpty ? "加载中..." : $"{item.Size.Width}x{item.Size.Height}";
-                var sizeRect = new Rectangle(rect.Left + 8, rect.Bottom - 34, rect.Width - 16, 18);
-                var nameRect = new Rectangle(rect.Left + 8, sizeRect.Top - 22, rect.Width - 16, 20);
-                int thumbTop = IsEdited(item) ? rect.Top + 50 : rect.Top + 28;
-                int thumbSize = Math.Min((int)(BaseThumbSize * scale), nameRect.Top - thumbTop - 4);
-                var checkRect = new Rectangle(rect.Left + 10, rect.Top + 10, 18, 18);
-                var thumbRect = new Rectangle(rect.Left + (rect.Width - thumbSize) / 2, thumbTop, thumbSize, thumbSize);
+                string sizeText = item.Size.IsEmpty ? (IsChinese ? "加载中…" : "Loading…") : $"{item.Size.Width} × {item.Size.Height}";
+                if (item.ThumbnailFailed) { sizeText = IsChinese ? "加载失败" : "Load failed"; }
+                int lineHeight = nameFont.Height + 3;
+                var sizeRect = new Rectangle(rect.Left + 4, rect.Bottom - lineHeight - 6, rect.Width - 8, lineHeight);
+                var nameRect = new Rectangle(rect.Left + 4, sizeRect.Top - lineHeight, rect.Width - 8, lineHeight);
+                int thumbTop = rect.Top + (IsEdited(item) ? 68 : 10);
+                var checkRect = new Rectangle(rect.Left + 10, rect.Top + 10, 24, 24);
+                var thumbRect = new Rectangle(rect.Left + 6, thumbTop, rect.Width - 12, Math.Max(1, nameRect.Top - thumbTop - 5));
                 if (item.Thumbnail != null) {
                     item.ThumbnailAccess = ++thumbnailAccess;
-                    graphics.DrawImage(item.Thumbnail, FitRect(item.Thumbnail.Size, thumbRect));
+                    Rectangle imageRect = FitRect(item.Thumbnail.Size, thumbRect);
+                    graphics.DrawImage(item.Thumbnail, imageRect);
+                    if (!item.IsSelected) {
+                        using (var veil = new SolidBrush(Color.FromArgb(155, 225, 230, 238))) {
+                            graphics.FillRectangle(veil, imageRect);
+                        }
+                    }
                 }
                 else {
                     using (var brush = new SolidBrush(Color.FromArgb(242, 245, 250))) {
@@ -1174,9 +1206,15 @@ namespace ImgsToPDF
                     graphics.DrawRectangle(pen, checkRect);
                 }
                 if (item.IsSelected) {
-                    TextRenderer.DrawText(graphics, "✓", nameFont, checkRect, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    using (var tick = new Pen(Color.White, 2)) {
+                        graphics.DrawLines(tick, new[] {
+                            new Point(checkRect.X + 5, checkRect.Y + 12),
+                            new Point(checkRect.X + 10, checkRect.Y + 17),
+                            new Point(checkRect.X + 20, checkRect.Y + 6)
+                        });
+                    }
                 }
-                DrawBadges(graphics, item, rect);
+                if (IsEdited(item)) { DrawBadges(graphics, item, rect); }
             }
 
             private void DrawPdfReader(Graphics graphics) {
@@ -1186,34 +1224,36 @@ namespace ImgsToPDF
                 if (previewPages.Count == 0) { return; }
                 if (!previewHorizontal) {
                     DrawVerticalPdfReader(graphics);
-                    TrimPagePreviewCache();
                     return;
                 }
                 currentPreviewPage = Math.Max(0, Math.Min(currentPreviewPage, previewPages.Count - 1));
                 Rectangle slot = GetPreviewPageSlot();
                 DrawFinishedPage(graphics, previewPages[currentPreviewPage], slot, currentPreviewPage + 1);
                 PrefetchPreviewPages();
-                TrimPagePreviewCache();
             }
 
             private void DrawVerticalPdfReader(Graphics graphics) {
                 Rectangle viewport = GetPreviewViewport();
                 int pageHeight = Math.Max(1, viewport.Height - PreviewMargin * 2);
-                int y = PreviewMargin - previewVScroll.Value;
+                int stride = pageHeight + PreviewGap;
+                int start = Math.Max(0, (previewVScroll.Value - PreviewMargin) / stride);
+                int y = PreviewMargin + start * stride - previewVScroll.Value;
                 int firstVisible = -1;
-                for (int index = 0; index < previewPages.Count; index++) {
+                for (int index = start; index < previewPages.Count; index++) {
                     PreviewPage page = previewPages[index];
                     int pageWidth = GetVerticalPageWidth(page, pageHeight);
                     var slot = new Rectangle((viewport.Width - pageWidth) / 2, y, pageWidth, pageHeight);
                     if (slot.Bottom >= viewport.Top && slot.Top <= viewport.Bottom) {
-                        if (firstVisible < 0) { firstVisible = index; }
+                        if (firstVisible < 0) {
+                            firstVisible = index;
+                            currentPreviewPage = index;
+                        }
                         DrawFinishedPage(graphics, page, slot, index + 1, true);
                     }
                     if (slot.Top > viewport.Bottom) { break; }
                     y += pageHeight + PreviewGap;
                 }
                 if (firstVisible >= 0) {
-                    currentPreviewPage = firstVisible;
                     PrefetchPreviewPages();
                 }
             }
@@ -1224,7 +1264,9 @@ namespace ImgsToPDF
                     using (var placeholder = new SolidBrush(Color.FromArgb(52, 54, 57))) {
                         graphics.FillRectangle(placeholder, slot);
                     }
-                    TextRenderer.DrawText(graphics, IsChinese ? "正在生成预览…" : "Rendering preview…", nameFont,
+                    string status = IsChinese ? "正在生成预览…" : "Rendering preview…";
+                    if (page.Failed) { status = IsChinese ? "预览失败" : "Preview failed"; }
+                    TextRenderer.DrawText(graphics, status, nameFont,
                         slot, Color.Gainsboro, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 else {
@@ -1237,8 +1279,8 @@ namespace ImgsToPDF
                 string edits = string.Join("  ", page.Items.SelectMany(GetEditLabels));
                 if (edits.Length > 0) {
                     Rectangle editRect = compact
-                        ? new Rectangle(pageRect.Left + 8, pageRect.Top + 8, Math.Max(1, pageRect.Width - 16), 24)
-                        : new Rectangle(slot.Left, slot.Top - 24, slot.Width, 20);
+                        ? new Rectangle(pageRect.Left + 8, pageRect.Top + 8, Math.Max(1, pageRect.Width - 16), 34)
+                        : new Rectangle(slot.Left, slot.Top - 36, slot.Width, 34);
                     if (compact) {
                         using (var back = new SolidBrush(Color.FromArgb(190, 48, 32, 0))) { graphics.FillRectangle(back, editRect); }
                     }
@@ -1247,8 +1289,8 @@ namespace ImgsToPDF
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
                 }
                 Rectangle numberRect = compact
-                    ? new Rectangle(pageRect.Left, pageRect.Bottom - 26, pageRect.Width, 22)
-                    : new Rectangle(slot.Left, slot.Bottom + 12, slot.Width, 22);
+                    ? new Rectangle(pageRect.Left, pageRect.Bottom - 38, pageRect.Width, 34)
+                    : new Rectangle(slot.Left, slot.Bottom + 4, slot.Width, 34);
                 TextRenderer.DrawText(graphics, (IsChinese ? "第 " : "Page ") + pageNumber, nameFont,
                     numberRect, compact ? Color.DimGray : Color.Gainsboro, TextFormatFlags.HorizontalCenter);
                 foreach (GalleryItem item in page.Items) {
@@ -1270,7 +1312,7 @@ namespace ImgsToPDF
                 if (IsCropped(item.Crop)) { labels.Add(IsChinese ? "裁边" : "Crop"); }
                 if (labels.Count == 0) { return; }
                 string text = string.Join(" · ", labels);
-                var badgeRect = new Rectangle(rect.Left + 34, rect.Top + 7, Math.Max(0, rect.Width - 42), 32);
+                var badgeRect = new Rectangle(rect.Left + 40, rect.Top + 6, rect.Width - 46, 58);
                 using (var back = new SolidBrush(Color.FromArgb(255, 239, 208)))
                 using (var border = new Pen(Color.DarkOrange)) {
                     graphics.FillRectangle(back, badgeRect);
@@ -1304,7 +1346,7 @@ namespace ImgsToPDF
                 int cardHeight = (int)(BaseCardHeight * scale);
                 int columns = GetColumnCount(cardWidth);
                 int rowHeight = cardHeight + Gap;
-                int firstRow = Math.Max(0, (visibleBounds.Top - PaddingSize) / rowHeight - 1);
+                int firstRow = Math.Max(0, (visibleBounds.Top - PaddingSize) / rowHeight);
                 int lastRow = Math.Max(firstRow, (visibleBounds.Bottom - PaddingSize) / rowHeight + 1);
                 int start = Math.Min(itemCount - 1, firstRow * columns);
                 int end = Math.Min(itemCount - 1, ((lastRow + 1) * columns) - 1);
@@ -1439,60 +1481,77 @@ namespace ImgsToPDF
                 if (currentPreviewPage + 1 < previewPages.Count) { _ = EnsurePagePreviewAsync(previewPages[currentPreviewPage + 1]); }
             }
 
-            private async Task EnsureThumbnailAsync(GalleryItem item) {
-                if (item.Thumbnail != null || item.IsLoading) { return; }
-                item.IsLoading = true;
-                int version = item.ThumbnailVersion;
-                ThumbnailData thumbnail = await Task.Run(() => {
-                    ThumbnailGate.Wait();
-                    try {
-                        return LoadThumbnail(item);
-                    }
-                    finally {
-                        ThumbnailGate.Release();
-                    }
-                });
-                if (item.ThumbnailVersion != version || !items.Contains(item)) {
-                    thumbnail?.Thumbnail?.Dispose();
-                    return;
+            private bool NeedsThumbnail(GalleryItem item) {
+                if (pdfPreview) {
+                    return item.IsSelected && item.Size.IsEmpty && previewPages
+                        .Skip(Math.Max(0, currentPreviewPage - 1)).Take(3).Any(page => page.Items.Contains(item));
                 }
-                item.IsLoading = false;
-                if (IsDisposed || !IsHandleCreated) {
-                    thumbnail?.Thumbnail?.Dispose();
-                    return;
-                }
-                if (thumbnail != null) {
-                    bool wasLandscape = !item.Size.IsEmpty && item.Size.Width > item.Size.Height;
-                    item.Thumbnail = thumbnail.Thumbnail;
-                    item.Size = thumbnail.Size;
-                    bool isLandscape = item.Size.Width > item.Size.Height;
-                    if (pdfPreview) {
-                        if (layout != 0 && item.IsSelected && !item.IsCover && wasLandscape != isLandscape) {
-                            RebuildPreview();
-                        }
-                        else {
-                            UpdatePreviewScrollbars();
-                        }
-                    }
-                }
-                Invalidate();
+                int index = visibleItems.IndexOf(item);
+                if (index < 0) { return false; }
+                var range = GetVisibleRange(new Rectangle(-AutoScrollPosition.X, -AutoScrollPosition.Y, ClientSize.Width, ClientSize.Height));
+                return index >= range.Start && index <= range.End;
             }
 
-            private static ThumbnailData LoadThumbnail(GalleryItem item) {
+            private async Task EnsureThumbnailAsync(GalleryItem item) {
+                if (item.Thumbnail != null || item.IsLoading || item.ThumbnailFailed) { return; }
+                item.IsLoading = true;
+                int version = item.ThumbnailVersion;
+                ThumbnailData thumbnail;
+                await ThumbnailGate.WaitAsync();
                 try {
+                    if (IsDisposed || !IsHandleCreated || item.ThumbnailVersion != version || !NeedsThumbnail(item)) { return; }
+                    PageEdit edit = ToPageEdit(item);
+                    thumbnail = await Task.Run(() => LoadThumbnail(edit));
+                }
+                finally {
+                    ThumbnailGate.Release();
+                    if (item.ThumbnailVersion == version) { item.IsLoading = false; }
+                }
+                if (IsDisposed || !IsHandleCreated || item.ThumbnailVersion != version || !items.Contains(item)) {
+                    thumbnail?.Thumbnail?.Dispose();
+                    return;
+                }
+                item.ThumbnailFailed = thumbnail == null;
+                if (thumbnail != null) {
+                    bool wasLandscape = item.Size.Width > item.Size.Height;
+                    item.Thumbnail = thumbnail.Thumbnail;
+                    item.ThumbnailAccess = ++thumbnailAccess;
+                    item.Size = thumbnail.Size;
+                    cachedThumbnails++;
+                    TrimThumbnailCache();
+                    if (pdfPreview && layout != 0 && item.IsSelected && !item.IsCover &&
+                        wasLandscape != (item.Size.Width > item.Size.Height)) {
+                        RebuildPreview();
+                        return;
+                    }
+                }
+                if (pdfPreview) {
+                    UpdatePreviewScrollbars();
+                    Invalidate();
+                    return;
+                }
+                int index = visibleItems.IndexOf(item);
+                if (index < 0) { return; }
+                Rectangle rect = GetItemRect(index);
+                rect.Offset(AutoScrollPosition);
+                rect.Inflate(2, 2);
+                if (rect.IntersectsWith(ClientRectangle)) { Invalidate(rect); }
+            }
+
+            private static ThumbnailData LoadThumbnail(PageEdit item) {
+                try {
+                    if (item.Rotation == 0 && !IsCropped(item.Crop) &&
+                        !string.Equals(Path.GetExtension(item.Path), ".webp", StringComparison.OrdinalIgnoreCase)) {
+                        using (var stream = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (var image = Image.FromStream(stream, false, false)) {
+                            return CreateThumbnail(image);
+                        }
+                    }
                     using (var source = LoadBitmapSafe(item.Path)) {
                         if (source == null) { return null; }
-                        if (item.Rotation == 0 && !IsCropped(item.Crop)) {
-                            return new ThumbnailData {
-                                Size = source.Size,
-                                Thumbnail = CreateThumbnail(source, BaseThumbSize)
-                            };
-                        }
+                        if (item.Rotation == 0 && !IsCropped(item.Crop)) { return CreateThumbnail(source); }
                         using (var image = ApplyPreviewEdits(source, item.Rotation, item.Crop)) {
-                            return new ThumbnailData {
-                                Size = image.Size,
-                                Thumbnail = CreateThumbnail(image, BaseThumbSize)
-                            };
+                            return CreateThumbnail(image);
                         }
                     }
                 }
@@ -1533,29 +1592,41 @@ namespace ImgsToPDF
             }
 
             private async Task EnsurePagePreviewAsync(PreviewPage page) {
-                if (page.Preview != null || page.IsLoading || !previewPages.Contains(page)) { return; }
+                if (page.Preview != null || page.IsLoading || page.Failed) { return; }
                 page.IsLoading = true;
-                Image preview = await Task.Run(() => {
-                    PreviewGate.Wait();
-                    try { return LoadPagePreview(page); }
-                    finally { PreviewGate.Release(); }
-                });
-                page.IsLoading = false;
+                Image preview;
+                await PreviewGate.WaitAsync();
+                try {
+                    int index = previewPages.IndexOf(page);
+                    if (IsDisposed || !IsHandleCreated || index < 0 || Math.Abs(index - currentPreviewPage) > 1) { return; }
+                    var edits = page.Items.Select(ToPageEdit).ToArray();
+                    preview = await Task.Run(() => LoadPagePreview(edits));
+                }
+                finally {
+                    PreviewGate.Release();
+                    page.IsLoading = false;
+                }
                 if (IsDisposed || !IsHandleCreated || !previewPages.Contains(page)) {
                     preview?.Dispose();
                     return;
                 }
+                page.Failed = preview == null;
                 page.Preview = preview;
+                page.PreviewAccess = ++thumbnailAccess;
+                TrimPagePreviewCache();
                 UpdatePreviewScrollbars();
                 Invalidate();
             }
 
-            private static Image LoadPagePreview(PreviewPage page) {
+            private static Image LoadPagePreview(PageEdit[] pages) {
                 var edited = new List<Bitmap>();
                 try {
-                    foreach (GalleryItem item in page.Items) {
+                    foreach (PageEdit item in pages) {
                         using (Bitmap source = LoadBitmapSafe(item.Path)) {
                             if (source == null) { continue; }
+                            if (pages.Length == 1 && item.Rotation == 0 && !IsCropped(item.Crop)) {
+                                return ResizeToMaxEdge(source, 1800);
+                            }
                             edited.Add(ApplyPreviewEdits(source, item.Rotation, item.Crop));
                         }
                     }
@@ -1604,27 +1675,38 @@ namespace ImgsToPDF
             }
 
             private void TrimThumbnailCache() {
-                const int limit = 200;
-                List<GalleryItem> loaded = items.Where(item => item.Thumbnail != null).OrderByDescending(item => item.ThumbnailAccess).ToList();
-                foreach (GalleryItem item in loaded.Skip(limit)) {
+                if (cachedThumbnails <= 256) { return; }
+                int keep = 224;
+                if (!pdfPreview) {
+                    var range = GetVisibleRange(new Rectangle(0, -AutoScrollPosition.Y, ClientSize.Width, ClientSize.Height));
+                    keep = Math.Max(keep, range.End - range.Start + 1);
+                    if (cachedThumbnails <= keep) { return; }
+                }
+                foreach (var item in items.Where(value => value.Thumbnail != null)
+                    .OrderByDescending(value => value.ThumbnailAccess).Skip(keep)) {
                     item.Thumbnail.Dispose();
                     item.Thumbnail = null;
+                    cachedThumbnails--;
                 }
             }
 
-            private static Image CreateThumbnail(Image original, int maxEdge) {
-                double scale = original.Width > original.Height
-                    ? (double)maxEdge / original.Width
-                    : (double)maxEdge / original.Height;
-                int width = Math.Max(1, (int)Math.Round(original.Width * scale));
-                int height = Math.Max(1, (int)Math.Round(original.Height * scale));
-                var thumbnail = new Bitmap(width, height);
-                using (var graphics = Graphics.FromImage(thumbnail)) {
-                    graphics.Clear(Color.Transparent);
-                    graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                    graphics.DrawImage(original, 0, 0, width, height);
+            private static ThumbnailData CreateThumbnail(Image original) {
+                Size size = original.Size;
+                double scale = BaseThumbSize / (double)Math.Max(size.Width, size.Height);
+                int width = Math.Max(1, (int)Math.Round(size.Width * scale));
+                int height = Math.Max(1, (int)Math.Round(size.Height * scale));
+                var thumbnail = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try {
+                    using (var graphics = Graphics.FromImage(thumbnail)) {
+                        graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                        graphics.DrawImage(original, 0, 0, width, height);
+                    }
+                    return new ThumbnailData { Size = size, Thumbnail = thumbnail };
                 }
-                return thumbnail;
+                catch {
+                    thumbnail.Dispose();
+                    throw;
+                }
             }
         }
 
@@ -1644,43 +1726,6 @@ namespace ImgsToPDF
                     e.Graphics.FillPath(back, path);
                     e.Graphics.DrawPath(border, path);
                 }
-            }
-        }
-
-        private sealed class SelectionRing : Control
-        {
-            private int selectedCount;
-            private int totalCount;
-
-            public int SelectedCount {
-                get { return selectedCount; }
-                set { selectedCount = value; Invalidate(); }
-            }
-
-            public int TotalCount {
-                get { return totalCount; }
-                set { totalCount = value; Invalidate(); }
-            }
-
-            public SelectionRing() {
-                DoubleBuffered = true;
-            }
-
-            protected override void OnPaint(PaintEventArgs e) {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                var rect = new Rectangle(14, 14, Width - 28, Height - 28);
-                using (var basePen = new Pen(Color.FromArgb(224, 234, 250), 8))
-                using (var accentPen = new Pen(AccentColor, 8)) {
-                    e.Graphics.DrawArc(basePen, rect, 0, 360);
-                    if (TotalCount > 0) {
-                        e.Graphics.DrawArc(accentPen, rect, -90, 360f * SelectedCount / TotalCount);
-                    }
-                }
-                TextRenderer.DrawText(e.Graphics, "已选", Font, new Rectangle(0, 44, Width, 20), Color.FromArgb(74, 84, 102), TextFormatFlags.HorizontalCenter);
-                using (var countFont = new Font(Font.FontFamily, 18f, FontStyle.Bold)) {
-                    TextRenderer.DrawText(e.Graphics, SelectedCount.ToString(), countFont, new Rectangle(0, 64, Width, 34), Color.Black, TextFormatFlags.HorizontalCenter);
-                }
-                TextRenderer.DrawText(e.Graphics, $"/ 总 {TotalCount}", Font, new Rectangle(0, 98, Width, 22), Color.FromArgb(74, 84, 102), TextFormatFlags.HorizontalCenter);
             }
         }
 
@@ -1810,6 +1855,7 @@ namespace ImgsToPDF
             public IReadOnlyList<GalleryItem> Items { get; }
             public Image Preview { get; set; }
             public bool IsLoading { get; set; }
+            public bool Failed { get; set; }
             public long PreviewAccess { get; set; }
         }
 
@@ -1825,6 +1871,7 @@ namespace ImgsToPDF
             public Size Size { get; set; }
             public bool IsSelected { get; set; }
             public bool IsLoading { get; set; }
+            public bool ThumbnailFailed { get; set; }
             public Image Thumbnail { get; set; }
             public int ThumbnailVersion { get; set; }
             public long ThumbnailAccess { get; set; }

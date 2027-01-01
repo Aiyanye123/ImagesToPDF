@@ -17,7 +17,7 @@ namespace ImgsToPDFCore {
             [Option('l', "layout", Required = false, HelpText = "页面布局：0 单页，1 双页从左到右，2 双页从右到左")]
             public Layout Layout { get; set; }
 
-            [Option('q', "quality", Required = false, Default = 85, HelpText = "JPEG质量：75/85/90，0 表示原图无损")]
+            [Option('q', "quality", Required = false, Default = PDFWrapper.DefaultJpegQuality, HelpText = "JPEG质量：默认 90，快速 85，极速 75，原图 0")]
             public int Quality { get; set; }
 
             [Option("file-list", Required = false, HelpText = "选中的图片列表文件路径")]
@@ -81,7 +81,7 @@ namespace ImgsToPDFCore {
                 CSGlobal.UniformWidthScale = option.UniformWidthScale;
                 int quality = option.Quality;
                 if (quality != 0 && quality != 75 && quality != 85 && quality != 90) {
-                    quality = 85;
+                    quality = PDFWrapper.DefaultJpegQuality;
                 }
                 if (quality == 0) {
                     quality = PDFWrapper.OriginalQuality;

@@ -24,13 +24,10 @@ namespace ImgsToPDF
             outputDirectoryBox.Name = "outputDirectoryBox";
             outputDirectoryBox.ReadOnly = true;
             outputDirectoryBox.BackColor = SystemColors.Window;
-            outputDirectoryBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             outputDirectoryBox.TabIndex = 17;
             chooseOutputDirectoryButton.Name = "chooseOutputDirectoryButton";
-            chooseOutputDirectoryButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             chooseOutputDirectoryButton.TabIndex = 18;
             resetOutputDirectoryButton.Name = "resetOutputDirectoryButton";
-            resetOutputDirectoryButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             resetOutputDirectoryButton.TabIndex = 19;
             StyleQueueButton(chooseOutputDirectoryButton);
             StyleQueueButton(resetOutputDirectoryButton);
@@ -62,28 +59,20 @@ namespace ImgsToPDF
         }
 
         private void RepositionExportSettings() {
-            int existingControlsBottom = Math.Max(StartButton.Bottom, GalleryButton.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, progressBar.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, generateModeBox.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, qualityBox.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, UniformWidth.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, Recursive.Bottom);
-            existingControlsBottom = Math.Max(existingControlsBottom, MsgLabel.Bottom);
-            int rowTop = existingControlsBottom + 12;
-            int rowHeight = Math.Max(28, outputDirectoryBox.PreferredHeight);
-            int labelWidth = TextRenderer.MeasureText(outputDirectoryLabel.Text, outputDirectoryLabel.Font).Width + 8;
+            int rowTop = ClientSize.Height - 150;
+            int rowHeight = Math.Max(46, outputDirectoryBox.PreferredHeight);
+            int labelWidth = SettingsLabelWidth;
             int chooseWidth = GetPreferredButtonWidth(chooseOutputDirectoryButton, 90);
             int resetWidth = GetPreferredButtonWidth(resetOutputDirectoryButton, 90);
-            int resetLeft = ClientSize.Width - 20 - resetWidth;
-            int chooseLeft = resetLeft - 8 - chooseWidth;
-            int pathLeft = 20 + labelWidth;
+            int resetLeft = ClientSize.Width - 28 - resetWidth;
+            int chooseLeft = resetLeft - 12 - chooseWidth;
+            int pathLeft = 28 + labelWidth;
 
-            outputDirectoryLabel.SetBounds(20, rowTop, labelWidth, rowHeight);
+            outputDirectoryLabel.SetBounds(28, rowTop, labelWidth, rowHeight);
             outputDirectoryBox.SetBounds(pathLeft, rowTop + (rowHeight - outputDirectoryBox.PreferredHeight) / 2,
                 Math.Max(80, chooseLeft - 8 - pathLeft), outputDirectoryBox.PreferredHeight);
             chooseOutputDirectoryButton.SetBounds(chooseLeft, rowTop, chooseWidth, rowHeight);
             resetOutputDirectoryButton.SetBounds(resetLeft, rowTop, resetWidth, rowHeight);
-            ClientSize = new Size(ClientSize.Width, Math.Max(ClientSize.Height, rowTop + rowHeight + 18));
         }
 
         private void SetExportSettingsEnabled(bool enabled) {

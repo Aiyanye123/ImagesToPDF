@@ -28,15 +28,11 @@ namespace ImgsToPDF
         private Image ownedPreviewImage;
         private int previewRequestVersion;
         private readonly System.Threading.SemaphoreSlim previewLoadGate = new System.Threading.SemaphoreSlim(1, 1);
-        private readonly Timer topMostAnimationTimer = new Timer();
-        private int topMostAnimationTick = 0;
-        private const int TopMostAnimationFrames = 8;
-        private int progressBarRightMargin = -1;
-        private const int MainActionButtonGap = 10;
+        private readonly CheckBox pinWindow = new CheckBox();
+        private static readonly Color AccentColor = Color.FromArgb(41, 98, 255);
+        private readonly Button openFolder = new Button();
+        private readonly Button openArchive = new Button();
         private const int MainActionButtonHorizontalPadding = 26;
-        private const int StartButtonMinWidth = 92;
-        private const int GalleryButtonMinWidth = 118;
-        private const int ProgressBarMinWidth = 160;
 
         public ImgsToPDF() {
             string language = Properties.Settings.Default.DefaultLanguage != "" ? Properties.Settings.Default.DefaultLanguage : System.Globalization.CultureInfo.CurrentCulture.Name;
@@ -46,27 +42,48 @@ namespace ImgsToPDF
             InitializeComponent();
             InitializeQueueControls();
             InitializeExportSettings();
-            this.TopMost = Properties.Settings.Default.AlwaysOnTop;
-            toolStripMenuTopMost.Checked = this.TopMost;
-            UpdateTopMostMenuStyle();
-            progressBarRightMargin = this.ClientSize.Width - progressBar.Right;
-            AdjustMainActionButtonsLayout();
-            UpdateQueueControls();
+            UniformWidth.Checked = true;
+            TopMost = Properties.Settings.Default.AlwaysOnTop;
+            pinWindow.AutoSize = true;
+            pinWindow.Cursor = Cursors.Hand;
+            pinWindow.Checked = TopMost;
+            pinWindow.CheckedChanged += PinWindow_CheckedChanged;
+            menuStripMain.Items.Add(new ToolStripControlHost(pinWindow) {
+                Name = "pinHost", Alignment = ToolStripItemAlignment.Right, Margin = new Padding(4, 3, 16, 3)
+            });
+            openFolder.Click += toolStripMenuOpenFolder_Click;
+            openArchive.Click += toolStripMenuImportArchive_Click;
+            StyleQueueButton(openFolder);
+            StyleQueueButton(openArchive);
+            StyleQueueButton(StartButton);
+            StyleQueueButton(GalleryButton);
+            StartButton.EnabledChanged += (s, e) => StylePrimary(StartButton);
+            Controls.AddRange(new Control[] { openFolder, openArchive });
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimumSize = SizeFromClientSize(new Size(900, 610));
+            Size work = Screen.FromControl(this).WorkingArea.Size;
+            ClientSize = new Size(Math.Min(1012, work.Width - 64), Math.Min(819, work.Height - 90));
+            var uiFont = new Font("Microsoft YaHei UI", 20, GraphicsUnit.Pixel);
+            foreach (Control control in Controls) { control.Font = uiFont; }
+            pinWindow.Font = uiFont;
+            StartButton.Font = new Font(uiFont, FontStyle.Bold);
+            DoubleBuffered = true;
+            ApplyMainStyle();
+            RepositionExportSettings();
+            ClientSizeChanged += (s, e) => {
+                if (WindowState == FormWindowState.Minimized) { return; }
+                LayoutMainPanel();
+                RepositionExportSettings();
+            };
         }
 
         private void ImgsToPDF_Load(object sender, EventArgs e) {
             UpdateLanguageMenuState();
-            MsgLabel.ForeColor = Color.Blue;
             ReloadGenerateModeOptions();
             ReloadQualityOptions();
-            topMostAnimationTimer.Interval = 35;
-            topMostAnimationTimer.Tick += TopMostAnimationTimer_Tick;
-            toolStripMenuTopMost.Checked = this.TopMost;
-            UpdateTopMostMenuStyle();
-            if (toolStripMenuTopMost.Checked) {
-                StartTopMostAnimation();
-            }
-            AdjustMainActionButtonsLayout();
+            LayoutMainPanel();
+            RepositionExportSettings();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e) {
@@ -100,12 +117,6 @@ namespace ImgsToPDF
             StyleQueueButton(nextQueueButton);
             StyleQueueButton(clearCurrentButton);
 
-            previousQueueButton.SetBounds(18, 248, 42, 96);
-            nextQueueButton.SetBounds(ClientSize.Width - 60, 248, 42, 96);
-            nextQueueButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            clearCurrentButton.SetBounds(560, 42, 90, 28);
-            queueStatusLabel.SetBounds(650, 42, 110, 28);
-
             previousQueueButton.Click += (s, e) => MoveQueue(-1);
             nextQueueButton.Click += (s, e) => MoveQueue(1);
             clearCurrentButton.Click += (s, e) => RemoveCurrentQueueItem();
@@ -122,8 +133,10 @@ namespace ImgsToPDF
 
         private static void StyleQueueButton(Button button) {
             button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.BackColor = Color.FromArgb(245, 245, 245);
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = Color.LightGray;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(232, 240, 255);
+            button.BackColor = Color.White;
             button.ForeColor = Color.FromArgb(35, 42, 52);
             button.UseVisualStyleBackColor = false;
             button.Cursor = Cursors.Hand;
@@ -167,6 +180,9 @@ namespace ImgsToPDF
 
         private void UpdateQueueControls() {
             bool hasQueue = pathQueue.Count > 0 && queueIndex >= 0;
+            openFolder.Visible = openArchive.Visible = !hasQueue && !isExporting;
+            FolderImg.Visible = hasQueue && FolderImg.Image != null;
+            LayoutPreview(hasQueue);
             previousQueueButton.Visible = hasQueue && queueIndex > 0;
             nextQueueButton.Visible = hasQueue && queueIndex < pathQueue.Count - 1;
             clearCurrentButton.Visible = hasQueue;
@@ -256,7 +272,7 @@ namespace ImgsToPDF
 
         private async Task UpdatePreviewAsync(string path, bool isDirectory) {
             int requestVersion = previewRequestVersion;
-            Size previewSize = PicInFolder.ClientSize;
+            Size previewSize = QueuePreviewBounds.Size;
             await previewLoadGate.WaitAsync();
             Bitmap preview = null;
             try {
@@ -399,16 +415,11 @@ namespace ImgsToPDF
             SwitchLanguage("zh-CN");
         }
 
-        private void toolStripMenuTopMost_Click(object sender, EventArgs e) {
-            this.TopMost = toolStripMenuTopMost.Checked;
-            Properties.Settings.Default.AlwaysOnTop = this.TopMost;
+        private void PinWindow_CheckedChanged(object sender, EventArgs e) {
+            TopMost = pinWindow.Checked;
+            pinWindow.ForeColor = TopMost ? AccentColor : ForeColor;
+            Properties.Settings.Default.AlwaysOnTop = TopMost;
             Properties.Settings.Default.Save();
-            if (this.TopMost) {
-                this.BringToFront();
-                this.Activate();
-            }
-            UpdateTopMostMenuStyle();
-            StartTopMostAnimation();
         }
 
         private void UpdateLanguageMenuState() {
@@ -439,9 +450,9 @@ namespace ImgsToPDF
             qualityLabel.Text = isChinese ? "PDF质量:" : "PDF Quality:";
             qualityBox.Items.Clear();
             qualityBox.Items.AddRange(new object[] {
-                new PdfQualityOption(isChinese ? "快速 (75)" : "Fast (75)", 75),
-                new PdfQualityOption(isChinese ? "默认 (85)" : "Default (85)", 85),
-                new PdfQualityOption(isChinese ? "高质量 (90)" : "High Quality (90)", 90),
+                new PdfQualityOption(isChinese ? "默认 (90)" : "Default (90)", 90),
+                new PdfQualityOption(isChinese ? "快速 (85)" : "Fast (85)", 85),
+                new PdfQualityOption(isChinese ? "极速 (75)" : "Fastest (75)", 75),
                 new PdfQualityOption(isChinese ? "原图" : "Original", 0)
             });
             for (int i = 0; i < qualityBox.Items.Count; i++) {
@@ -450,11 +461,11 @@ namespace ImgsToPDF
                     return;
                 }
             }
-            qualityBox.SelectedIndex = 1;
+            qualityBox.SelectedIndex = 0;
         }
 
         private int GetSelectedQualityValue() {
-            return qualityBox?.SelectedItem is PdfQualityOption option ? option.Value : 85;
+            return qualityBox?.SelectedItem is PdfQualityOption option ? option.Value : 90;
         }
 
         private void SwitchLanguage(string languageName) {
@@ -473,7 +484,6 @@ namespace ImgsToPDF
 
         private void ApplyLocalizedResources() {
             var resources = new ComponentResourceManager(typeof(ImgsToPDF));
-            resources.ApplyResources(this, "$this");
             foreach (Control control in Controls) {
                 ApplyResourcesRecursively(control, resources);
             }
@@ -482,9 +492,9 @@ namespace ImgsToPDF
             ReloadGenerateModeOptions();
             ReloadQualityOptions();
             UpdateLanguageMenuState();
-            UpdateTopMostMenuStyle();
-            AdjustMainActionButtonsLayout();
+            ApplyMainStyle();
             ReloadExportSettingsLanguage();
+            LayoutMainPanel();
 
             if (organizedPages.Any()) {
                 MsgLabel.Text = string.Format(Extra.ApplyResource(typeof(Extra), "strGallerySelected"), organizedPages.Count(page => page.IsSelected));
@@ -495,52 +505,12 @@ namespace ImgsToPDF
         }
 
         private void AdjustMainActionButtonsLayout() {
-            if (StartButton == null || GalleryButton == null || progressBar == null || generateModeBox == null) { return; }
-            if (progressBarRightMargin < 0) {
-                progressBarRightMargin = Math.Max(0, this.ClientSize.Width - progressBar.Right);
-            }
-
-            int startWidth = GetPreferredButtonWidth(StartButton, StartButtonMinWidth);
-            int galleryWidth = GetPreferredButtonWidth(GalleryButton, GalleryButtonMinWidth);
-
-            int buttonAreaLeft = generateModeBox.Right + 12;
-            int progressRightEdge = this.ClientSize.Width - progressBarRightMargin;
-            int progressLeft = progressBar.Right > progressRightEdge ? progressRightEdge - progressBar.Width : progressBar.Left;
-            int requiredWidth = startWidth + MainActionButtonGap + galleryWidth;
-            int availableWidth = progressLeft - MainActionButtonGap - buttonAreaLeft;
-
-            if (requiredWidth > availableWidth) {
-                int overflow = requiredWidth - availableWidth;
-                int shrinkableProgress = Math.Max(0, progressBar.Width - ProgressBarMinWidth);
-                int shrinkProgress = Math.Min(overflow, shrinkableProgress);
-                if (shrinkProgress > 0) {
-                    progressBar.Width -= shrinkProgress;
-                    progressBar.Left = progressRightEdge - progressBar.Width;
-                    progressLeft = progressBar.Left;
-                    availableWidth = progressLeft - MainActionButtonGap - buttonAreaLeft;
-                }
-            }
-
-            if (requiredWidth > availableWidth) {
-                int availableForButtons = Math.Max(0, availableWidth - MainActionButtonGap);
-                int minTotal = StartButtonMinWidth + GalleryButtonMinWidth;
-                if (availableForButtons >= minTotal) {
-                    float startRatio = (float)startWidth / (startWidth + galleryWidth);
-                    startWidth = Math.Max(StartButtonMinWidth, (int)Math.Floor(availableForButtons * startRatio));
-                    galleryWidth = Math.Max(GalleryButtonMinWidth, availableForButtons - startWidth);
-                }
-            }
-
-            StartButton.Width = startWidth;
-            GalleryButton.Width = galleryWidth;
-            GalleryButton.Left = progressBar.Left - MainActionButtonGap - GalleryButton.Width;
-            StartButton.Left = GalleryButton.Left - MainActionButtonGap - StartButton.Width;
-            if (StartButton.Left < buttonAreaLeft) {
-                int moveRight = buttonAreaLeft - StartButton.Left;
-                StartButton.Left += moveRight;
-                GalleryButton.Left += moveRight;
-            }
-            GalleryButton.Top = StartButton.Top;
+            int top = ClientSize.Height - 80;
+            int galleryWidth = GetPreferredButtonWidth(GalleryButton, 178);
+            StartButton.SetBounds(ClientSize.Width - 196, top, 168, 56);
+            GalleryButton.SetBounds(StartButton.Left - 18 - galleryWidth, top, galleryWidth, 56);
+            progressBar.SetBounds(28, PreviewArea.Bottom + 4, ClientSize.Width - 56, 8);
+            progressBar.Visible = isExporting;
         }
 
         private static int GetPreferredButtonWidth(Button button, int minWidth) {
@@ -565,44 +535,91 @@ namespace ImgsToPDF
             }
         }
 
-        private void StartTopMostAnimation() {
-            topMostAnimationTick = 0;
-            topMostAnimationTimer.Stop();
-            topMostAnimationTimer.Start();
+        private static void StylePrimary(Button button) {
+            Color fill = button.Enabled ? AccentColor : Color.Gainsboro;
+            button.BackColor = fill;
+            button.FlatAppearance.BorderColor = fill;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(36, 83, 210);
+            button.ForeColor = button.Enabled ? Color.White : SystemColors.GrayText;
         }
 
-        private void TopMostAnimationTimer_Tick(object sender, EventArgs e) {
-            topMostAnimationTick++;
-            float progress = (float)Math.Sin(Math.PI * topMostAnimationTick / TopMostAnimationFrames);
-            UpdateTopMostMenuStyle(progress);
-            if (topMostAnimationTick >= TopMostAnimationFrames) {
-                topMostAnimationTimer.Stop();
-                UpdateTopMostMenuStyle();
+        private Rectangle PreviewArea => new Rectangle(0, 58, ClientSize.Width, ClientSize.Height - 292);
+
+        private Rectangle QueuePreviewBounds {
+            get {
+                Rectangle area = PreviewArea;
+                return new Rectangle(184, area.Top + 16, area.Width - 368, area.Height - 126);
             }
         }
 
-        private static Color BlendColor(Color from, Color to, float factor) {
-            factor = Math.Max(0f, Math.Min(1f, factor));
-            int r = from.R + (int)((to.R - from.R) * factor);
-            int g = from.G + (int)((to.G - from.G) * factor);
-            int b = from.B + (int)((to.B - from.B) * factor);
-            return Color.FromArgb(r, g, b);
+        private void LayoutPreview(bool hasQueue) {
+            Rectangle area = PreviewArea;
+            int center = area.Left + area.Width / 2;
+            int middle = area.Top + area.Height / 2;
+            previousQueueButton.SetBounds(28, middle - 64, 52, 86);
+            nextQueueButton.SetBounds(area.Right - 80, middle - 64, 52, 86);
+            clearCurrentButton.SetBounds(area.Right - 164, area.Top + 18, 136, 46);
+            FolderImg.SetBounds(28, area.Top + 24, 38, 34);
+            queueStatusLabel.SetBounds(74, area.Top + 18, 108, 46);
+            queueStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            PicInFolder.Bounds = hasQueue ? QueuePreviewBounds : new Rectangle(center - 90, middle - 140, 180, 136);
+            PathLabel.SetBounds(40, area.Bottom - 102, area.Width - 80, 38);
+            PathLabel.Visible = hasQueue;
+            MsgLabel.SetBounds(area.Left + 16, hasQueue ? area.Bottom - 64 : middle + 2, area.Width - 32, 62);
+            openFolder.SetBounds(center - 208, middle + 72, 200, 56);
+            openArchive.SetBounds(center + 8, middle + 72, 200, 56);
+            Invalidate();
         }
 
-        private void UpdateTopMostMenuStyle(float animationProgress = 0f) {
-            toolStripMenuTopMost.Text = toolStripMenuTopMost.Checked
-                ? Extra.ApplyResource(typeof(Extra), "strTopMostOn")
-                : Extra.ApplyResource(typeof(Extra), "strTopMostOff");
-
-            if (toolStripMenuTopMost.Checked) {
-                var baseColor = BlendColor(Color.SteelBlue, Color.DodgerBlue, animationProgress);
-                toolStripMenuTopMost.BackColor = baseColor;
-                toolStripMenuTopMost.ForeColor = Color.White;
-                return;
+        private int SettingsLabelWidth {
+            get {
+                int width = TextRenderer.MeasureText(qualityLabel.Text, qualityLabel.Font).Width;
+                width = Math.Max(width, TextRenderer.MeasureText(labelLayout.Text, labelLayout.Font).Width);
+                return Math.Max(width, TextRenderer.MeasureText(outputDirectoryLabel.Text, outputDirectoryLabel.Font).Width) + 12;
             }
+        }
 
-            toolStripMenuTopMost.BackColor = BlendColor(SystemColors.Control, Color.Gainsboro, animationProgress * 0.5f);
-            toolStripMenuTopMost.ForeColor = SystemColors.ControlText;
+        private void LayoutMainPanel() {
+            LayoutPreview(pathQueue.Count > 0 && queueIndex >= 0);
+            AdjustMainActionButtonsLayout();
+            int top = PreviewArea.Bottom + 22;
+            int labelWidth = SettingsLabelWidth;
+            int columnWidth = (ClientSize.Width - 96) / 2;
+            int second = 28 + columnWidth + 40;
+            qualityLabel.SetBounds(28, top, labelWidth, 42);
+            qualityBox.SetBounds(28 + labelWidth, top + 2, columnWidth - labelWidth, 40);
+            labelLayout.SetBounds(second, top, labelWidth, 42);
+            generateModeBox.SetBounds(second + labelWidth, top + 2, columnWidth - labelWidth, 40);
+            UniformWidth.Location = new Point(28, StartButton.Top + (StartButton.Height - UniformWidth.Height) / 2);
+            Recursive.Location = new Point(UniformWidth.Right + 30, UniformWidth.Top);
+        }
+
+        private void ApplyMainStyle() {
+            bool zh = Thread.CurrentThread.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            BackColor = SystemColors.Control;
+            menuStripMain.BackColor = Color.WhiteSmoke;
+            ForeColor = Color.FromArgb(35, 42, 52);
+            pinWindow.Text = Extra.ApplyResource(typeof(Extra), "strTopMost");
+            pinWindow.ForeColor = TopMost ? AccentColor : ForeColor;
+            pinWindow.BackColor = menuStripMain.BackColor;
+            PathLabel.AutoEllipsis = true;
+            PathLabel.TextAlign = ContentAlignment.MiddleCenter;
+            MsgLabel.ForeColor = Color.FromArgb(59, 75, 99);
+            clearCurrentButton.Text = zh ? "移除当前" : "Remove";
+            openFolder.Text = zh ? "选择文件夹" : "Open folder";
+            openArchive.Text = zh ? "导入压缩包" : "Open archive";
+            StylePrimary(openFolder);
+            StylePrimary(StartButton);
+            labelLayout.TextAlign = ContentAlignment.MiddleLeft;
+            LayoutMainPanel();
+            UpdateQueueControls();
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) {
+            base.OnPaintBackground(e);
+            int divider = PreviewArea.Bottom;
+            e.Graphics.DrawLine(Pens.LightGray, 0, divider, ClientSize.Width, divider);
         }
 
         private sealed class PdfQualityOption {
